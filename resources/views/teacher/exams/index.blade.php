@@ -3,7 +3,9 @@
 @section('width', 'max-w-4xl')
 @section('content')
 <h1 class="font-display text-3xl font-bold">Ujian saya</h1>
-<p class="mt-1 mb-7 text-slate-600">Buat soal dan rubrik, lalu biarkan AI menilai jawaban siswa.</p>
+<p class="mt-1 mb-4 text-slate-600">Buat soal dan rubrik, lalu biarkan AI menilai jawaban siswa.</p>
+<x-ai-status />
+<div class="mb-7"></div>
 
 <form method="POST" action="{{ route('teacher.exams.store') }}" class="card mb-8 p-5">
     @csrf

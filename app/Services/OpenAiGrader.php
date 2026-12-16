@@ -25,7 +25,7 @@ TXT;
             . "<jawaban_siswa>\n{$studentAnswer}\n</jawaban_siswa>";
 
         $payload = [
-            'model' => config('services.openai.model'),
+            'model' => config('services.ai.model'),
             'temperature' => 0,
             'stream' => false,
             'messages' => [
@@ -34,20 +34,11 @@ TXT;
             ],
         ];
 
-        if (config('services.openai.use_json_format', true)) {
+        if (config('services.ai.use_json_format', true)) {
             $payload['response_format'] = ['type' => 'json_object'];
         }
 
-        $res = Http::withToken(config('services.openai.key'))
-            ->acceptJson()->timeout(120)
-            ->withOptions([
-                'verify' => config('services.openai.verify_ssl', true),
-            ])
-            ->withHeaders([
-                'User-Agent' => 'Laravel-Grading-App/1.0',
-            ])
-            ->post(rtrim(config('services.openai.base_url'), '/') . '/chat/completions', $payload)
-            ->throw();
+        $res = $this->request($payload);
 
         $content = $res->json('choices.0.message.content') ?? '';
 
@@ -66,5 +57,60 @@ TXT;
             'reason' => trim((string) ($data['reason'] ?? '')),
             'raw' => $data,
         ];
+    }
+
+    /**
+     * Kirim permintaan ke API AI dengan percobaan ulang untuk gangguan sesaat.
+     *
+     * Penyedia AI (mis. wflabs) cukup sering membalas 503 "semua jalur model
+     * sedang sibuk". Kalau dibiarkan, satu jawaban bisa menghabiskan seluruh
+     * jatah percobaan job hanya karena masalah sesaat. Percobaan ulang di sini
+     * tidak memakai jatah percobaan job.
+     */
+    private function request(array $payload)
+    {
+        $maks = max(1, (int) config('services.ai.http_retries', 4));
+        $url = rtrim((string) config('services.ai.base_url'), '/') . '/chat/completions';
+
+        $terakhir = null;
+
+        for ($percobaan = 1; $percobaan <= $maks; $percobaan++) {
+            try {
+                $res = Http::withToken(config('services.ai.key'))
+                    ->acceptJson()->timeout(120)
+                    ->withOptions([
+                        'verify' => config('services.ai.verify_ssl', true),
+                    ])
+                    ->withHeaders([
+                        'User-Agent' => 'Laravel-Grading-App/1.0',
+                    ])
+                    ->post($url, $payload);
+
+                if ($res->successful()) {
+                    return $res;
+                }
+
+                // Hanya gangguan sesaat yang layak dicoba ulang.
+                $sementara = in_array($res->status(), [408, 409, 425, 429, 500, 502, 503, 504], true);
+
+                if (!$sementara || $percobaan === $maks) {
+                    $res->throw();
+                }
+
+                $terakhir = $res;
+            } catch (\Illuminate\Http\Client\ConnectionException $e) {
+                if ($percobaan === $maks) {
+                    throw $e;
+                }
+
+                $terakhir = $e;
+            }
+
+            // Jeda bertingkat + sedikit acak agar tidak menabrak penyedia bersamaan.
+            $jeda = (int) (1000000 * (0.6 * $percobaan + (mt_rand(0, 400) / 1000)));
+            usleep($jeda);
+        }
+
+        throw new RuntimeException('Layanan AI tidak merespons setelah ' . $maks . ' percobaan.');
     }
 }

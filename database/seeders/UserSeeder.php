@@ -11,8 +11,9 @@ class UserSeeder extends Seeder
     /**
      * Akun demo untuk login.
      *
-     * Guru  : guru@example.com  / password
-     * Siswa : siswa@example.com / password
+     * Guru  : guru@example.com     / password
+     * Guru  : gurutkj@example.com  / password (guru TKJ)
+     * Siswa : siswa@example.com    / password
      */
     public function run(): void
     {
@@ -20,6 +21,11 @@ class UserSeeder extends Seeder
             [
                 'name' => 'Rina Kartika, S.Pd.',
                 'email' => 'guru@example.com',
+                'role' => 'teacher',
+            ],
+            [
+                'name' => 'Guru TKJ',
+                'email' => 'gurutkj@example.com',
                 'role' => 'teacher',
             ],
             [

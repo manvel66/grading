@@ -22,6 +22,7 @@ Route::middleware(['auth', EnsureRole::class . ':teacher'])->prefix('guru')->nam
     Route::get('exams/{exam}/results', [Teacher\GradingController::class, 'results'])->name('exams.results');
     Route::post('exams/{exam}/grade', [Teacher\GradingController::class, 'start'])->name('exams.grade');
     Route::get('exams/{exam}/progress', [Teacher\GradingController::class, 'progress'])->name('exams.progress');
+    Route::get('ai/status', [Teacher\AiStatusController::class, 'show'])->name('ai.status');
     Route::get('exams/{exam}/export/{format}', [Teacher\GradingController::class, 'export'])
         ->whereIn('format', ['xlsx', 'csv'])->name('exams.export');
 });

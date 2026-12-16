@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Jobs\GradeAnswerJob;
 use App\Models\Exam;
 use App\Services\GradingExporter;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 
 class GradingController extends Controller
 {
@@ -18,7 +20,9 @@ class GradingController extends Controller
             fn ($a, $b) => $a->question->position <=> $b->question->position,
         ]);
         $running = $this->isRunning($exam);
-        return view('teacher.exams.results', compact('exam', 'answers', 'running'));
+        $stalled = $this->isStalled($exam);
+        $queuedJobs = DB::table('jobs')->count();
+        return view('teacher.exams.results', compact('exam', 'answers', 'running', 'stalled', 'queuedJobs'));
     }
 
     /** Tombol "Mulai Penilaian AI": antrekan semua jawaban belum dinilai sebagai satu batch. */
@@ -31,12 +35,16 @@ class GradingController extends Controller
         }
 
         // Jawaban kosong langsung diberi skor 0 tanpa memanggil API.
-        $exam->answers()->where('status', '!=', 'graded')->whereNull('answer_text')->update([
+        $exam->answers()->whereIn('status', ['pending', 'queued', 'processing', 'failed'])->where(function ($q) {
+            $q->whereNull('answer_text')->orWhere('answer_text', '');
+        })->update([
             'status' => 'graded', 'ai_score' => 0, 'ai_reason' => 'Jawaban kosong.',
             'ai_raw' => null, 'error' => null, 'graded_at' => now(),
         ]);
 
-        $ids = $exam->answers()->where('status', '!=', 'graded')->pluck('id');
+        $ids = $exam->answers()
+            ->whereIn('status', ['pending', 'queued', 'processing', 'failed'])
+            ->pluck('id');
         if ($ids->isEmpty()) {
             return back()->with('error', 'Tidak ada jawaban yang perlu dinilai.');
         }
@@ -59,10 +67,14 @@ class GradingController extends Controller
         $c = $exam->answers()->selectRaw('status, count(*) n')->groupBy('status')->pluck('n', 'status');
         $total = $c->sum();
         $graded = (int) ($c['graded'] ?? 0);
+        $stalled = $this->isStalled($exam);
+        $antrean = DB::table('jobs')->count();
         return response()->json([
             'total' => $total, 'graded' => $graded, 'failed' => (int) ($c['failed'] ?? 0),
             'percent' => $total ? round($graded / $total * 100) : 0,
             'running' => $this->isRunning($exam),
+            'stalled' => $stalled,
+            'queued_jobs' => $antrean,
         ]);
     }
 
@@ -72,10 +84,68 @@ class GradingController extends Controller
         return GradingExporter::download($exam, $format);
     }
 
+    /**
+     * Batch dianggap masih berjalan hanya jika ada jawaban yang benar-benar
+     * menunggu (queued/processing) DAN batch-nya belum selesai.
+     *
+     * Sebelumnya cukup memeriksa batch->finished(). Akibatnya batch yang
+     * menggantung (job gagal / worker mati) membuat spinner "Sedang menilai…"
+     * tidak pernah berhenti.
+     */
     private function isRunning(Exam $exam): bool
     {
-        if (!$exam->grading_batch_id) return false;
+        $adaMenunggu = $exam->answers()
+            ->whereIn('status', ['queued', 'processing'])
+            ->exists();
+
+        if (!$adaMenunggu) return false;
+
+        // Worker mati / job macet: tidak ada progres dalam batas waktu -> bukan running.
+        if ($this->isStalled($exam)) return false;
+
+        if (!$exam->grading_batch_id) return true;
+
         $b = Bus::findBatch($exam->grading_batch_id);
-        return $b && !$b->finished() && !$b->cancelled();
+
+        return $b === null || (!$b->finished() && !$b->cancelled());
+    }
+
+    /**
+     * Deteksi penilaian yang berhenti di tengah jalan.
+     *
+     * Penyebab paling umum: queue worker tidak dijalankan, sehingga job hanya
+     * menumpuk di tabel `jobs` dan tidak pernah diproses.
+     */
+    private function isStalled(Exam $exam): bool
+    {
+        $adaMenunggu = $exam->answers()
+            ->whereIn('status', ['queued', 'processing'])
+            ->exists();
+
+        if (!$adaMenunggu) return false;
+
+        // Toleransi singkat agar job yang baru diantrekan tidak langsung disebut macet.
+        $toleransi = (int) config('services.ai.queue_grace_seconds', 60);
+        $batas = now()->subSeconds($toleransi)->timestamp;
+
+        // Job yang sudah jatuh tempo tetapi belum diambil worker = worker tidak jalan.
+        $antreanMacet = DB::table('jobs')
+            ->whereNull('reserved_at')
+            ->where('available_at', '<=', $batas)
+            ->exists();
+
+        if ($antreanMacet) return true;
+
+        // Tidak ada job tersisa di antrean padahal masih ada jawaban menunggu:
+        // job hilang (mis. database dibersihkan) sehingga perlu dinilai ulang.
+        if (!DB::table('jobs')->exists()) {
+            $terakhir = $exam->answers()
+                ->whereIn('status', ['queued', 'processing'])
+                ->max('updated_at');
+
+            return $terakhir && Carbon::parse($terakhir)->lt(now()->subSeconds($toleransi));
+        }
+
+        return false;
     }
 }

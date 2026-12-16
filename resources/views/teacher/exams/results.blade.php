@@ -12,6 +12,7 @@
 @endphp
 
 <a href="{{ route('teacher.exams.show', $exam) }}" class="text-sm font-medium text-slate-500 hover:text-ink">&larr; {{ $exam->title }}</a>
+<x-ai-status />
 <div class="mt-2 mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
     <h1 class="font-display text-3xl font-bold">Hasil dan penilaian</h1>
     <div class="flex flex-wrap gap-2">
@@ -27,6 +28,18 @@
             <div id="bar" class="h-full rounded-full bg-brand transition-all duration-500" style="width: {{ $total ? round($graded / $total * 100) : 0 }}%"></div>
         </div>
         <p id="failed" class="mt-2 min-h-[1.25rem] text-sm text-red-700">{{ $failed ? "$failed jawaban gagal dinilai. Klik tombol di bawah untuk mencoba lagi." : '' }}</p>
+
+        @if($stalled)
+            <div role="alert" class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                @if($queuedJobs > 0)
+                    Penilaian macet: <b>{{ $queuedJobs }} job</b> menunggu di antrean tetapi tidak diproses.
+                    Jalankan <code class="rounded bg-white px-1 py-0.5 font-mono text-[12px]">php artisan queue:work</code> di terminal,
+                    lalu klik <b>Coba nilai ulang</b>.
+                @else
+                    Penilaian macet: job antrean hilang. Klik <b>Coba nilai ulang</b> untuk memulai lagi.
+                @endif
+            </div>
+        @endif
 
         <form method="POST" action="{{ route('teacher.exams.grade', $exam) }}" class="mt-4" id="gradeForm">@csrf
             <button id="btn" class="btn btn-primary" @disabled($running || $total === 0)>
@@ -72,11 +85,16 @@
                 @php $g = $a->status === 'graded' ? 'graded' : ($a->status === 'failed' ? 'failed' : 'pending'); @endphp
                 <tr data-group="{{ $g }}" class="border-t border-rule align-top">
                     <td class="whitespace-nowrap p-3 font-medium">{{ $a->submission->student->name }}</td>
-                    <td class="p-3 text-slate-500">{{ $a->question->position }}</td>
+                    <td class="max-w-xs p-3">
+                        <div class="flex items-start gap-2">
+                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-ink text-[11px] font-bold text-white">{{ $a->question->position ?? '-' }}</span>
+                            <span class="text-slate-600">{{ \Illuminate\Support\Str::limit($a->question->body ?? 'Soal tidak ditemukan', 140) }}</span>
+                        </div>
+                    </td>
                     <td class="max-w-lg p-3">
                         <p>{{ $a->answer_text ? \Illuminate\Support\Str::limit($a->answer_text, 240) : 'Tidak dijawab' }}</p>
                         @if($a->ai_reason)<p class="mt-1.5 border-l-2 border-rule pl-2.5 text-[13px] text-slate-500">{{ $a->ai_reason }}</p>@endif
-                        @if($a->status === 'failed' && $a->error)<p class="mt-1.5 text-[13px] text-red-700">{{ $a->error }}</p>@endif
+                        @if($a->status === 'failed' && $a->errorSummary())<p class="mt-1.5 text-[13px] text-red-700">{{ $a->errorSummary() }}</p>@endif
                     </td>
                     <td class="p-3">
                         <x-score-chip :score="$a->ai_score" />
@@ -110,8 +128,21 @@ async function tick() {
         $('bar').style.width = d.percent + '%';
         $('label').textContent = `${d.graded} dari ${d.total} jawaban sudah dinilai`;
         $('failed').textContent = d.failed ? `${d.failed} jawaban gagal dinilai.` : '';
-        if (d.running) { wasRunning = true; setTimeout(tick, 3000); }
-        else if (wasRunning) location.reload();
+
+        if (d.running) { wasRunning = true; setTimeout(tick, 3000); return; }
+
+        // Tidak lagi berjalan: kalau sebelumnya berjalan, muat ulang agar tabel ikut diperbarui.
+        if (wasRunning) { location.reload(); return; }
+
+        // Berhenti tanpa hasil: tampilkan petunjuk, lalu tetap coba lagi berkala
+        // supaya halaman pulih sendiri saat worker kembali jalan.
+        if (d.stalled) {
+            const pesan = d.queued_jobs > 0
+                ? 'Penilaian macet: antrean belum diproses. Jalankan "php artisan queue:work" lalu klik "Coba nilai ulang".'
+                : 'Penilaian macet: job antrean hilang. Klik "Coba nilai ulang".';
+            $('failed').textContent = pesan;
+            setTimeout(tick, 15000);
+        }
     } catch (e) { setTimeout(tick, 5000); }
 }
 if (wasRunning) tick();

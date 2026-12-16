@@ -35,12 +35,16 @@ return [
         ],
     ],
 
-    'openai' => [
-        'key' => env('OPENAI_API_KEY'),
-        'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
-        'model' => env('OPENAI_MODEL', 'gpt-4.1-mini'),
-        'use_json_format' => env('OPENAI_USE_JSON_FORMAT', true),
-        'verify_ssl' => env('OPENAI_VERIFY_SSL', true),
+    'ai' => [
+        'key' => env('AI_API_KEY'),
+        'base_url' => env('AI_BASE_URL', 'https://api.openai.com/v1'),
+        'model' => env('AI_MODEL', 'gpt-4.1-mini'),
+        'use_json_format' => env('AI_USE_JSON_FORMAT', true),
+        'verify_ssl' => env('AI_VERIFY_SSL', true),
+        'requests_per_minute' => env('AI_REQUESTS_PER_MINUTE', 30),
+        'http_retries' => env('AI_HTTP_RETRIES', 4),
+        'queue_grace_seconds' => env('AI_QUEUE_GRACE_SECONDS', 60),
+        'status_cache_seconds' => env('AI_STATUS_CACHE_SECONDS', 60),
     ],
 
 ];
