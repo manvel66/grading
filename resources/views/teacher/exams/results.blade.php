@@ -67,7 +67,13 @@
     </div>
 </section>
 
-<p class="mb-3 text-sm text-slate-600">Di berkas Excel, isi kolom <b>Nilai Fix Guru</b> dengan angka 0 sampai 4. Kolom <b>Nilai Akhir</b> terhitung otomatis.</p>
+<p class="mb-3 text-sm text-slate-600">Di berkas Excel, isi kolom <b>Skor Guru (0-4)</b> di sheet <b>Periksa</b> dengan angka 0 sampai 4. Nilai akhir terhitung otomatis di sheet <b>Rekap_Nilai</b>.</p>
+
+@php
+    $totalQuestions = $exam->questions->count();
+    $maxScore = $totalQuestions * 4;
+    $grouped = $answers->groupBy('submission_id');
+@endphp
 
 <section class="card overflow-hidden">
     <div class="flex flex-wrap gap-2 border-b border-rule p-3">
@@ -75,37 +81,75 @@
             <button type="button" data-filter="{{ $k }}" class="filter rounded-full px-3 py-1.5 text-sm font-medium transition {{ $k === 'all' ? 'bg-ink text-white' : 'text-slate-600 hover:bg-paper' }}">{{ $l }}</button>
         @endforeach
     </div>
-    <div class="overflow-x-auto">
-        <table class="w-full text-left text-sm">
-            <thead class="bg-paper text-slate-600">
-                <tr><th class="p-3 font-semibold">Siswa</th><th class="p-3 font-semibold">Soal</th><th class="p-3 font-semibold">Jawaban dan alasan AI</th><th class="p-3 font-semibold">Skor</th></tr>
-            </thead>
-            <tbody>
-            @forelse($answers as $a)
-                @php $g = $a->status === 'graded' ? 'graded' : ($a->status === 'failed' ? 'failed' : 'pending'); @endphp
-                <tr data-group="{{ $g }}" class="border-t border-rule align-top">
-                    <td class="whitespace-nowrap p-3 font-medium">{{ $a->submission->student->name }}</td>
-                    <td class="max-w-xs p-3">
-                        <div class="flex items-start gap-2">
-                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded bg-ink text-[11px] font-bold text-white">{{ $a->question->position ?? '-' }}</span>
-                            <span class="text-slate-600">{{ \Illuminate\Support\Str::limit($a->question->body ?? 'Soal tidak ditemukan', 140) }}</span>
+    <div class="divide-y divide-rule">
+    @forelse($grouped as $studentAnswers)
+        @php
+            $first = $studentAnswers->first();
+            $name = $first->submission?->student?->name ?? 'Tanpa nama';
+            $gradedCount = $studentAnswers->where('status', 'graded')->count();
+            $failedCount = $studentAnswers->where('status', 'failed')->count();
+            $totalScore = (int) $studentAnswers->where('status', 'graded')->sum('ai_score');
+            $studentGroups = $studentAnswers
+                ->map(fn ($a) => $a->status === 'graded' ? 'graded' : ($a->status === 'failed' ? 'failed' : 'pending'))
+                ->unique()->values();
+            $sebagian = $gradedCount > 0 && $gradedCount < $totalQuestions;
+        @endphp
+        <details data-student-row data-groups="{{ $studentGroups->implode(' ') }}">
+            <summary class="flex items-start gap-3 p-4 transition hover:bg-paper">
+                <svg class="chev mt-1 h-4 w-4 shrink-0 text-slate-400 transition-transform" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.3 7.3a1 1 0 011.4 0L10 10.6l3.3-3.3a1 1 0 111.4 1.4l-4 4a1 1 0 01-1.4 0l-4-4a1 1 0 010-1.4z" clip-rule="evenodd"/></svg>
+                <div class="min-w-0 flex-1">
+                    <p class="font-medium text-ink">{{ $name }}</p>
+                    <p class="mt-0.5 text-xs text-slate-500">{{ $gradedCount }} dari {{ $totalQuestions }} soal dinilai</p>
+                    @if($failedCount > 0)
+                        <span class="mt-1.5 inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
+                            <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9 5a1 1 0 012 0v5a1 1 0 11-2 0V5zm1 9a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"/></svg>
+                            {{ $failedCount }} jawaban gagal dinilai
+                        </span>
+                    @endif
+                </div>
+                <div class="shrink-0 text-right">
+                    <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">Total skor AI</p>
+                    <p class="mt-0.5 font-display text-lg font-bold tabular-nums text-ink">
+                        @if($gradedCount === 0)
+                            <span class="text-slate-400">–</span>
+                        @else
+                            {{ $totalScore }} / {{ $maxScore }}
+                            @if($sebagian)
+                                <span class="ml-1 rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-semibold text-amber-800">sementara</span>
+                            @endif
+                        @endif
+                    </p>
+                </div>
+            </summary>
+            <div class="border-t border-rule bg-paper/40 p-4">
+                <div class="grid gap-3">
+                @foreach($studentAnswers->sortBy(fn ($a) => $a->question?->position ?? 0) as $a)
+                    @php $g = $a->status === 'graded' ? 'graded' : ($a->status === 'failed' ? 'failed' : 'pending'); @endphp
+                    <div data-answer-row data-group="{{ $g }}" class="rounded-lg border border-rule bg-white p-3">
+                        <div class="flex items-start gap-3">
+                            <span class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded bg-ink text-xs font-bold text-white">{{ $a->question?->position ?? '-' }}</span>
+                            <div class="min-w-0 flex-1">
+                                <p class="whitespace-pre-line font-medium text-ink">{{ $a->question?->body ?? 'Soal tidak ditemukan' }}</p>
+                                <div class="mt-2 rounded-md bg-paper p-2.5 text-sm text-slate-700">
+                                    <span class="mb-0.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Jawaban siswa</span>
+                                    <span class="whitespace-pre-line">{{ $a->answer_text ?: 'Tidak dijawab' }}</span>
+                                </div>
+                                @if($a->ai_reason)<p class="mt-2 whitespace-pre-line border-l-2 border-rule pl-2.5 text-[13px] text-slate-500">{{ $a->ai_reason }}</p>@endif
+                                @if($a->status === 'failed' && $a->errorSummary())<p class="mt-2 text-[13px] text-red-700">{{ $a->errorSummary() }}</p>@endif
+                            </div>
+                            <div class="shrink-0 text-right">
+                                <x-score-chip :score="$a->ai_score" />
+                                @if($a->status !== 'graded')<div class="mt-1 whitespace-nowrap text-xs text-slate-500">{{ $label[$a->status] ?? $a->status }}</div>@endif
+                            </div>
                         </div>
-                    </td>
-                    <td class="max-w-lg p-3">
-                        <p>{{ $a->answer_text ? \Illuminate\Support\Str::limit($a->answer_text, 240) : 'Tidak dijawab' }}</p>
-                        @if($a->ai_reason)<p class="mt-1.5 border-l-2 border-rule pl-2.5 text-[13px] text-slate-500">{{ $a->ai_reason }}</p>@endif
-                        @if($a->status === 'failed' && $a->errorSummary())<p class="mt-1.5 text-[13px] text-red-700">{{ $a->errorSummary() }}</p>@endif
-                    </td>
-                    <td class="p-3">
-                        <x-score-chip :score="$a->ai_score" />
-                        @if($a->status !== 'graded')<div class="mt-1 whitespace-nowrap text-xs text-slate-500">{{ $label[$a->status] ?? $a->status }}</div>@endif
-                    </td>
-                </tr>
-            @empty
-                <tr><td colspan="4" class="p-10 text-center text-slate-500">Belum ada siswa yang mengumpulkan jawaban. Publikasikan ujian agar siswa bisa mengerjakannya.</td></tr>
-            @endforelse
-            </tbody>
-        </table>
+                    </div>
+                @endforeach
+                </div>
+            </div>
+        </details>
+    @empty
+        <div class="p-10 text-center text-slate-500">Belum ada siswa yang mengumpulkan jawaban. Publikasikan ujian agar siswa bisa mengerjakannya.</div>
+    @endforelse
     </div>
 </section>
 
@@ -115,9 +159,14 @@ const $ = id => document.getElementById(id);
 let wasRunning = @json($running);
 
 document.querySelectorAll('.filter').forEach(b => b.addEventListener('click', () => {
+    const f = b.dataset.filter;
     document.querySelectorAll('.filter').forEach(x => x.className = 'filter rounded-full px-3 py-1.5 text-sm font-medium transition text-slate-600 hover:bg-paper');
     b.className = 'filter rounded-full px-3 py-1.5 text-sm font-medium transition bg-ink text-white';
-    document.querySelectorAll('tbody tr[data-group]').forEach(r => r.classList.toggle('hidden', b.dataset.filter !== 'all' && r.dataset.group !== b.dataset.filter));
+    document.querySelectorAll('[data-student-row]').forEach(r => {
+        const groups = (r.dataset.groups || '').split(' ').filter(Boolean);
+        r.classList.toggle('hidden', f !== 'all' && !groups.includes(f));
+    });
+    document.querySelectorAll('[data-answer-row]').forEach(r => r.classList.toggle('hidden', f !== 'all' && r.dataset.group !== f));
 }));
 
 $('gradeForm').addEventListener('submit', () => { $('btn').disabled = true; $('btnText').textContent = 'Memulai…'; $('spin').classList.remove('hidden'); });

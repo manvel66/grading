@@ -6,6 +6,13 @@
 *.md diff=markdown
 *.php diff=php
 
+# Skrip Windows harus tetap CRLF agar cmd.exe/PowerShell/WScript berjalan benar
+# (label `goto` pada .bat bisa gagal bila file berakhiran LF).
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.vbs text eol=crlf
+
 /.github export-ignore
 CHANGELOG.md export-ignore
 .styleci.yml export-ignore

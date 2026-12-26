@@ -51,6 +51,22 @@ php artisan queue:work --tries=0 --timeout=90      # WAJIB aktif agar penilaian 
 ```
 (Produksi: jalankan queue:work via Supervisor.)
 
+### Windows: worker otomatis jalan (tanpa admin)
+
+Supaya guru tidak perlu membuka terminal, pasang sekali:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-queue-worker.ps1
+```
+
+Skrip ini memasang shortcut di folder **Startup** Windows yang menjalankan
+`scripts\queue-worker.vbs` (tersembunyi) -> `scripts\queue-worker.bat` yang
+menjaga `php artisan queue:work` tetap hidup (otomatis restart bila berhenti).
+
+- Log worker: `storage\logs\queue-worker.log`
+- Hentikan + hapus autostart: `powershell -ExecutionPolicy Bypass -File scripts\uninstall-queue-worker.ps1`
+- Jalankan manual (tanpa autostart): klik dua kali `scripts\queue-worker.bat`
+
 ## Alur
 1. Guru: buat ujian -> tambah soal + rubrik skor 0-4 + kunci jawaban -> Publikasikan.
 2. Siswa: kerjakan di `/siswa/exams`, jawaban disimpan ke tabel `answers` (status `pending`).

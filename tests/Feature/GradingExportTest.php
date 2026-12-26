@@ -147,8 +147,13 @@ class GradingExportTest extends TestCase
         $rubrik = $ss->getSheetByName('Soal_Rubrik');
 
         // --- Sheet 1: Periksa ---
-        $this->assertStringContainsString('Petunjuk', (string) $periksa->getCell('A1')->getValue());
-        $this->assertStringStartsWith('=COUNT(I4:I13)', (string) $periksa->getCell('A2')->getValue());
+        $this->assertStringContainsString('tombol [+]', (string) $periksa->getCell('A1')->getValue());
+
+        // Hitungan hanya menjumlahkan baris jawaban (ringkasan tidak dihitung).
+        $this->assertSame(
+            '=COUNT(I5:I9,I11:I15)&" dari "&COUNTA(A5:A9,A11:A15)&" jawaban sudah diperiksa"',
+            (string) $periksa->getCell('A2')->getValue()
+        );
 
         $this->assertSame(
             [
@@ -159,53 +164,81 @@ class GradingExportTest extends TestCase
             $periksa->rangeToArray('A3:M3')[0]
         );
 
-        // Baris pertama: jawaban siswa Alpha untuk soal 1.
-        $this->assertSame($this->answerIds[0][0], (int) $periksa->getCell('A4')->getValue());
+        // Baris ringkasan siswa pertama (baris 4).
+        $this->assertNull($periksa->getCell('A4')->getValue());
         $this->assertSame('Alpha Siswa', $periksa->getCell('B4')->getValue());
         $this->assertSame('alpha@example.com', $periksa->getCell('C4')->getValue());
-        $this->assertSame(1, (int) $periksa->getCell('D4')->getValue());
-        $this->assertSame('Jelaskan perbedaan IPv4 dan IPv6.', $periksa->getCell('E4')->getValue());
-        $this->assertSame('Jawaban Alpha 1', $periksa->getCell('F4')->getValue());
-        $this->assertSame(3, (int) $periksa->getCell('G4')->getValue());
-        $this->assertSame('Alasan 1', $periksa->getCell('H4')->getValue());
-
-        // Kolom I kosong (diisi guru), J/K/L memakai rumus.
-        $this->assertNull($periksa->getCell('I4')->getValue());
-        $this->assertSame('=IF(I4="","",I4/4*100)', $periksa->getCell('J4')->getValue());
-        $this->assertSame('=IF(OR(I4="",G4=""),"",I4-G4)', $periksa->getCell('K4')->getValue());
+        $this->assertSame('Total', $periksa->getCell('D4')->getValue());
+        $this->assertSame('Klik [+] di kiri untuk melihat jawaban', $periksa->getCell('E4')->getValue());
+        $this->assertSame('=IF(COUNT(G5:G9)=0,"",SUM(G5:G9))', $periksa->getCell('G4')->getValue());
+        $this->assertSame('=IF(COUNT(I5:I9)<5,"",SUM(I5:I9))', $periksa->getCell('I4')->getValue());
+        $this->assertSame('=IF(I4="","",I4/(5*4)*100)', $periksa->getCell('J4')->getValue());
+        $this->assertSame('=IF(OR(I4="",G4="",COUNT(G5:G9)<5),"",I4-G4)', $periksa->getCell('K4')->getValue());
         $this->assertSame(
-            '=IF(I4="","Belum diperiksa",IF(I4=G4,"Sama dengan ASAG","Dikoreksi"))',
+            '=IF(COUNT(I5:I9)=0,"Belum diperiksa",IF(COUNT(I5:I9)<5,"Belum lengkap","Lengkap"))',
             $periksa->getCell('L4')->getValue()
         );
-
-        // Kolom M: nomor urut siswa hanya di baris pertama tiap siswa.
         $this->assertSame(1, (int) $periksa->getCell('M4')->getValue());
-        $this->assertNull($periksa->getCell('M5')->getValue());
-        $this->assertNull($periksa->getCell('M8')->getValue());
-        $this->assertSame(2, (int) $periksa->getCell('M9')->getValue());
-        $this->assertNull($periksa->getCell('M10')->getValue());
 
-        // Skor ASAG yang belum ada tetap kosong, bukan 0.
-        $this->assertNull($periksa->getCell('G13')->getValue());
-        $this->assertNull($periksa->getCell('H13')->getValue());
-        $this->assertSame('Beta Siswa', $periksa->getCell('B13')->getValue());
-        $this->assertSame(5, (int) $periksa->getCell('D13')->getValue());
+        // Baris jawaban pertama siswa Alpha (baris 5).
+        $this->assertSame($this->answerIds[0][0], (int) $periksa->getCell('A5')->getValue());
+        $this->assertSame(1, (int) $periksa->getCell('D5')->getValue());
+        $this->assertSame('Jelaskan perbedaan IPv4 dan IPv6.', $periksa->getCell('E5')->getValue());
+        $this->assertSame('Jawaban Alpha 1', $periksa->getCell('F5')->getValue());
+        $this->assertSame(3, (int) $periksa->getCell('G5')->getValue());
+        $this->assertSame('Alasan 1', $periksa->getCell('H5')->getValue());
+
+        // Kolom I kosong (diisi guru), J/K/L memakai rumus.
+        $this->assertNull($periksa->getCell('I5')->getValue());
+        $this->assertSame('=IF(I5="","",I5/4*100)', $periksa->getCell('J5')->getValue());
+        $this->assertSame('=IF(OR(I5="",G5=""),"",I5-G5)', $periksa->getCell('K5')->getValue());
+        $this->assertSame(
+            '=IF(I5="","Belum diperiksa",IF(I5=G5,"Sama dengan ASAG","Dikoreksi"))',
+            $periksa->getCell('L5')->getValue()
+        );
+
+        // Nomor urut siswa hanya di baris ringkasan, bukan baris jawaban.
+        $this->assertNull($periksa->getCell('M5')->getValue());
+        $this->assertNull($periksa->getCell('M9')->getValue());
+        $this->assertSame(2, (int) $periksa->getCell('M10')->getValue());
+        $this->assertNull($periksa->getCell('M11')->getValue());
+
+        // Siswa kedua: nama di baris ringkasan (baris 10).
+        $this->assertSame('Beta Siswa', $periksa->getCell('B10')->getValue());
+
+        // Skor ASAG yang belum ada tetap kosong, bukan 0 (jawaban soal 5, baris 15).
+        $this->assertNull($periksa->getCell('G15')->getValue());
+        $this->assertNull($periksa->getCell('H15')->getValue());
+        $this->assertSame(5, (int) $periksa->getCell('D15')->getValue());
 
         // Tata letak & format.
         $this->assertSame('E4', $periksa->getFreezePane());
-        $this->assertSame('A3:M13', $periksa->getAutoFilter()->getRange());
+        $this->assertSame('', $periksa->getAutoFilter()->getRange(), 'Autofilter sheet Periksa harus dihapus.');
         $this->assertFalse($periksa->getColumnDimension('M')->getVisible());
         $this->assertSame(1, $periksa->getColumnDimension('G')->getOutlineLevel());
         $this->assertSame(1, $periksa->getColumnDimension('H')->getOutlineLevel());
-        $this->assertSame('FFFFF2CC', $periksa->getStyle('I4')->getFill()->getStartColor()->getARGB());
-        $this->assertTrue($periksa->getStyle('E4')->getAlignment()->getWrapText());
-        $this->assertCount(3, $periksa->getConditionalStyles('L4'));
 
-        $validasi = $periksa->getDataValidation('I4');
+        // Kuning + validasi hanya pada baris jawaban.
+        $this->assertSame('FFFFF2CC', $periksa->getStyle('I5')->getFill()->getStartColor()->getARGB());
+        $this->assertNotSame('FFFFF2CC', $periksa->getStyle('I4')->getFill()->getStartColor()->getARGB());
+        $this->assertTrue($periksa->getStyle('E4')->getAlignment()->getWrapText());
+        $this->assertCount(3, $periksa->getConditionalStyles('L5'));
+        $this->assertCount(0, $periksa->getConditionalStyles('L4'));
+
+        $validasi = $periksa->getDataValidation('I5');
         $this->assertSame(DataValidation::TYPE_WHOLE, $validasi->getType());
         $this->assertSame('0', $validasi->getFormula1());
         $this->assertSame('4', $validasi->getFormula2());
         $this->assertTrue($validasi->getAllowBlank());
+
+        // Ringkasan per siswa: latar biru muda, huruf tebal, dapat dibuka-tutup.
+        $this->assertSame('FFE8EDF8', $periksa->getStyle('A4')->getFill()->getStartColor()->getARGB());
+        $this->assertTrue($periksa->getStyle('B4')->getFont()->getBold());
+        $this->assertFalse($periksa->getShowSummaryBelow());
+        $this->assertTrue($periksa->getRowDimension(4)->getCollapsed());
+        $this->assertSame(1, $periksa->getRowDimension(5)->getOutlineLevel());
+        $this->assertFalse($periksa->getRowDimension(5)->getVisible());
+        $this->assertFalse($periksa->getRowDimension(15)->getVisible());
 
         // --- Sheet 2: Rekap_Nilai ---
         $this->assertSame(
@@ -219,15 +252,17 @@ class GradingExportTest extends TestCase
         $this->assertSame(1, (int) $rekap->getCell('A2')->getValue());
         $this->assertSame('Alpha Siswa', $rekap->getCell('B2')->getValue());
         $this->assertSame('alpha@example.com', $rekap->getCell('C2')->getValue());
-        $this->assertSame('=IF(Periksa!I4="","",Periksa!I4)', $rekap->getCell('D2')->getValue());
-        $this->assertSame('=IF(Periksa!I8="","",Periksa!I8)', $rekap->getCell('H2')->getValue());
+        $this->assertSame('=IF(Periksa!I5="","",Periksa!I5)', $rekap->getCell('D2')->getValue());
+        $this->assertSame('=IF(Periksa!I9="","",Periksa!I9)', $rekap->getCell('H2')->getValue());
         $this->assertSame('=IF(COUNT(D2:H2)<5,"",SUM(D2:H2))', $rekap->getCell('I2')->getValue());
         $this->assertSame('=IF(COUNT(D2:H2)<5,"",SUM(D2:H2)/(5*4)*100)', $rekap->getCell('J2')->getValue());
         $this->assertSame('=IF(COUNT(D2:H2)=5,"Lengkap","Belum lengkap")', $rekap->getCell('K2')->getValue());
 
+        // Siswa kedua menunjuk ke baris jawaban yang benar (baris 11-15).
         $this->assertSame(2, (int) $rekap->getCell('A3')->getValue());
         $this->assertSame('Beta Siswa', $rekap->getCell('B3')->getValue());
-        $this->assertSame('=IF(Periksa!I9="","",Periksa!I9)', $rekap->getCell('D3')->getValue());
+        $this->assertSame('=IF(Periksa!I11="","",Periksa!I11)', $rekap->getCell('D3')->getValue());
+        $this->assertSame('=IF(Periksa!I15="","",Periksa!I15)', $rekap->getCell('H3')->getValue());
 
         // Rata-rata kelas.
         $this->assertSame('Rata-rata kelas', $rekap->getCell('B4')->getValue());
@@ -270,11 +305,12 @@ class GradingExportTest extends TestCase
         $ss = $this->exportXlsx();
         $periksa = $ss->getSheetByName('Periksa');
 
-        $jawaban = $periksa->getCell('F5');
+        // Jawaban ke-2 siswa Alpha berada di baris 6 (setelah baris ringkasan).
+        $jawaban = $periksa->getCell('F6');
         $this->assertNotSame(DataType::TYPE_FORMULA, $jawaban->getDataType());
         $this->assertStringStartsWith("'=", (string) $jawaban->getValue());
 
-        $alasan = $periksa->getCell('H5');
+        $alasan = $periksa->getCell('H6');
         $this->assertNotSame(DataType::TYPE_FORMULA, $alasan->getDataType());
         $this->assertStringStartsWith("'+", (string) $alasan->getValue());
     }
@@ -291,23 +327,37 @@ class GradingExportTest extends TestCase
         $this->assertSame('', $rekap->getCell('J2')->getCalculatedValue());
         $this->assertSame('Belum lengkap', $rekap->getCell('K2')->getCalculatedValue());
 
+        // Isi Skor Guru untuk seluruh soal siswa Alpha (baris jawaban 5-9).
         foreach ([4, 4, 4, 4, 2] as $offset => $skor) {
-            $periksa->setCellValue('I' . (4 + $offset), $skor);
+            $periksa->setCellValue('I' . (5 + $offset), $skor);
         }
 
         $calc->clearCalculationCache();
 
-        // Rumus Periksa.
-        $this->assertEqualsWithDelta(100.0, $periksa->getCell('J4')->getCalculatedValue(), 0.0001);
-        $this->assertEqualsWithDelta(50.0, $periksa->getCell('J8')->getCalculatedValue(), 0.0001);
-        $this->assertEquals(1, $periksa->getCell('K4')->getCalculatedValue()); // 4 - 3
-        $this->assertEquals(0, $periksa->getCell('K8')->getCalculatedValue()); // 2 - 2
-        $this->assertSame('Dikoreksi', $periksa->getCell('L4')->getCalculatedValue());
-        $this->assertSame('Sama dengan ASAG', $periksa->getCell('L8')->getCalculatedValue());
+        // Rumus Periksa pada baris jawaban.
+        $this->assertEqualsWithDelta(100.0, $periksa->getCell('J5')->getCalculatedValue(), 0.0001);
+        $this->assertEqualsWithDelta(50.0, $periksa->getCell('J9')->getCalculatedValue(), 0.0001);
+        $this->assertEquals(1, $periksa->getCell('K5')->getCalculatedValue()); // 4 - 3
+        $this->assertEquals(0, $periksa->getCell('K9')->getCalculatedValue()); // 2 - 2
+        $this->assertSame('Dikoreksi', $periksa->getCell('L5')->getCalculatedValue());
+        $this->assertSame('Sama dengan ASAG', $periksa->getCell('L9')->getCalculatedValue());
         $this->assertSame(
             '5 dari 10 jawaban sudah diperiksa',
             $periksa->getCell('A2')->getCalculatedValue()
         );
+
+        // Ringkasan siswa Alpha: total Skor Guru 18 dan nilai akhir 90.
+        $this->assertEquals(12, $periksa->getCell('G4')->getCalculatedValue());
+        $this->assertEquals(18, $periksa->getCell('I4')->getCalculatedValue());
+        $this->assertEqualsWithDelta(90.0, $periksa->getCell('J4')->getCalculatedValue(), 0.0001);
+        $this->assertEquals(6, $periksa->getCell('K4')->getCalculatedValue()); // 18 - 12
+        $this->assertSame('Lengkap', $periksa->getCell('L4')->getCalculatedValue());
+
+        // Ringkasan siswa Beta belum diisi: total dan nilai akhir tetap kosong.
+        $this->assertSame('', $periksa->getCell('I10')->getCalculatedValue());
+        $this->assertSame('', $periksa->getCell('J10')->getCalculatedValue());
+        $this->assertSame('', $periksa->getCell('K10')->getCalculatedValue());
+        $this->assertSame('Belum diperiksa', $periksa->getCell('L10')->getCalculatedValue());
 
         // Rekap siswa Alpha: total 18 dari maksimal 20 -> 90.
         $this->assertEquals(18, $rekap->getCell('I2')->getCalculatedValue());
@@ -315,6 +365,34 @@ class GradingExportTest extends TestCase
         $this->assertSame('Lengkap', $rekap->getCell('K2')->getCalculatedValue());
 
         // Siswa Beta belum lengkap -> nilai akhir tetap kosong.
+        $this->assertSame('', $rekap->getCell('J3')->getCalculatedValue());
+        $this->assertSame('Belum lengkap', $rekap->getCell('K3')->getCalculatedValue());
+    }
+
+    public function test_skor_guru_yang_baru_terisi_sebagian_menghasilkan_total_kosong(): void
+    {
+        $ss = $this->exportXlsx();
+        $periksa = $ss->getSheetByName('Periksa');
+        $rekap = $ss->getSheetByName('Rekap_Nilai');
+        $calc = Calculation::getInstance($ss);
+
+        // Hanya 2 dari 5 soal siswa Beta (baris jawaban 11-15) yang diisi.
+        $periksa->setCellValue('I11', 4);
+        $periksa->setCellValue('I12', 4);
+
+        $calc->clearCalculationCache();
+
+        // Baris jawaban yang terisi tetap dihitung per butir.
+        $this->assertEqualsWithDelta(100.0, $periksa->getCell('J11')->getCalculatedValue(), 0.0001);
+
+        // Total Skor Guru & nilai akhir belum muncul sampai semua soal diisi.
+        $this->assertSame('', $periksa->getCell('I10')->getCalculatedValue());
+        $this->assertSame('', $periksa->getCell('J10')->getCalculatedValue());
+        $this->assertSame('', $periksa->getCell('K10')->getCalculatedValue());
+        $this->assertSame('Belum lengkap', $periksa->getCell('L10')->getCalculatedValue());
+
+        // Rekap_Nilai juga masih kosong untuk siswa Beta.
+        $this->assertSame('', $rekap->getCell('I3')->getCalculatedValue());
         $this->assertSame('', $rekap->getCell('J3')->getCalculatedValue());
         $this->assertSame('Belum lengkap', $rekap->getCell('K3')->getCalculatedValue());
     }

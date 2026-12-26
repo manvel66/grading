@@ -36,6 +36,7 @@ class GradingExporter
     private const WARNA_KUNING = 'FFFFF2CC';
     private const WARNA_GARIS = 'FFDDE3DC';
     private const WARNA_PETUNJUK = 'FFE8EDF8';
+    private const WARNA_RINGKASAN = 'FFE8EDF8';
 
     public static function download(Exam $exam, string $format): StreamedResponse
     {
@@ -87,9 +88,10 @@ class GradingExporter
     }
 
     /**
-     * Sheet 1: satu baris per jawaban, urut siswa lalu nomor soal.
+     * Sheet 1: satu baris ringkasan per siswa yang dapat dibuka-tutup, diikuti
+     * baris jawaban tiap soal (outline level 1, tersembunyi secara bawaan).
      *
-     * @return array<string,int> peta "submission_id:question_id" => nomor baris di sheet Periksa
+     * @return array<string,int> peta "submission_id:question_id" => nomor baris jawaban
      */
     private static function sheetPeriksa(
         Spreadsheet $ss,
@@ -99,14 +101,20 @@ class GradingExporter
     ): array {
         $sh = $ss->getActiveSheet()->setTitle('Periksa');
 
+        $jumlahSoal = $questions->count();
         $barisAwal = 4;
-        $jumlahBaris = $questions->count() * $submissions->count();
+        // Setiap siswa memakai 1 baris ringkasan + satu baris per soal.
+        $jumlahBaris = ($jumlahSoal + 1) * $submissions->count();
         $barisAkhir = max($barisAwal, $barisAwal + $jumlahBaris - 1);
+
+        // Baris ringkasan berada di atas baris jawaban yang bisa dibuka-tutup.
+        $sh->setShowSummaryBelow(false);
 
         // Baris 1: petunjuk pengisian.
         $sh->mergeCells('A1:M1');
-        $sh->setCellValue('A1', 'Petunjuk: isi kolom Skor Guru (I) dengan bilangan bulat 0–4. '
-            . 'Kolom Nilai Butir (J), Selisih (K), dan Status (L) terisi otomatis. '
+        $sh->setCellValue('A1', 'Petunjuk: klik tombol [+] di kolom paling kiri untuk membuka/menutup jawaban tiap siswa. '
+            . 'Isi kolom Skor Guru (I) dengan bilangan bulat 0–4 pada baris jawaban. '
+            . 'Baris tebal berlatar biru adalah ringkasan (Total dan Nilai Akhir) per siswa. '
             . 'Kolom G–H dapat diciutkan.');
         $sh->getStyle('A1:M1')->applyFromArray([
             'font' => ['bold' => true, 'color' => ['argb' => self::WARNA_HEADER]],
@@ -114,15 +122,6 @@ class GradingExporter
             'alignment' => ['wrapText' => true, 'vertical' => Alignment::VERTICAL_CENTER],
         ]);
         $sh->getRowDimension(1)->setRowHeight(34);
-
-        // Baris 2: jumlah jawaban yang sudah diperiksa (otomatis mengikuti kolom I).
-        $sh->mergeCells('A2:M2');
-        $sh->setCellValueExplicit(
-            'A2',
-            '=COUNT(I4:I' . $barisAkhir . ')&" dari "&COUNTA(A4:A' . $barisAkhir . ')&" jawaban sudah diperiksa"',
-            DataType::TYPE_FORMULA
-        );
-        $sh->getStyle('A2:M2')->getFont()->setBold(true);
 
         // Baris 3: header.
         $sh->fromArray(self::HEADERS, null, 'A3');
@@ -137,98 +136,202 @@ class GradingExporter
         ]);
         $sh->getRowDimension(3)->setRowHeight(30);
 
-        // Data.
+        // Tata letak baris: kumpulkan nomor baris ringkasan dan rentang baris jawaban.
+        $ringkasanBaris = [];
+        $rentangJawaban = [];
         $petaBaris = [];
         $row = $barisAwal;
+
+        foreach ($submissions as $submission) {
+            $ringkasanBaris[$submission->id] = $row;
+            $awal = $row + 1;
+            $akhir = $row + $jumlahSoal;
+            $rentangJawaban[$submission->id] = [$awal, $akhir];
+
+            foreach ($questions as $offset => $question) {
+                $petaBaris[$submission->id . ':' . $question->id] = $awal + $offset;
+            }
+
+            $row = $akhir + 1;
+        }
+
+        // Baris 2: jumlah jawaban yang sudah diperiksa. Hanya menjumlahkan
+        // rentang baris jawaban agar baris ringkasan tidak ikut terhitung.
+        $sh->mergeCells('A2:M2');
+        $rentangI = collect($rentangJawaban)->map(fn ($r) => "I{$r[0]}:I{$r[1]}")->implode(',');
+        $rentangA = collect($rentangJawaban)->map(fn ($r) => "A{$r[0]}:A{$r[1]}")->implode(',');
+
+        if ($rentangI === '') {
+            $sh->setCellValue('A2', '0 dari 0 jawaban sudah diperiksa');
+        } else {
+            $sh->setCellValueExplicit(
+                'A2',
+                '=COUNT(' . $rentangI . ')&" dari "&COUNTA(' . $rentangA . ')&" jawaban sudah diperiksa"',
+                DataType::TYPE_FORMULA
+            );
+        }
+        $sh->getStyle('A2:M2')->getFont()->setBold(true);
+
+        // Data.
         $urut = 0;
 
         foreach ($submissions as $submission) {
             $urut++;
-            $pertamaUntukSiswa = true;
+            $ringkasan = $ringkasanBaris[$submission->id];
+            [$awal, $akhir] = $rentangJawaban[$submission->id];
 
+            // Baris ringkasan siswa: seluruh total memakai rumus.
+            self::teks($sh, "B{$ringkasan}", $submission->student?->name);
+            self::teks($sh, "C{$ringkasan}", $submission->student?->email);
+            self::teks($sh, "D{$ringkasan}", 'Total');
+            self::teks($sh, "E{$ringkasan}", 'Klik [+] di kiri untuk melihat jawaban');
+
+            if ($jumlahSoal > 0) {
+                $rG = "G{$awal}:G{$akhir}";
+                $rI = "I{$awal}:I{$akhir}";
+
+                // Total Skor ASAG: kosong bila belum ada yang dinilai.
+                $sh->setCellValueExplicit(
+                    "G{$ringkasan}",
+                    '=IF(COUNT(' . $rG . ')=0,"",SUM(' . $rG . '))',
+                    DataType::TYPE_FORMULA
+                );
+                // Total Skor Guru: kosong sampai seluruh soal siswa diisi.
+                $sh->setCellValueExplicit(
+                    "I{$ringkasan}",
+                    '=IF(COUNT(' . $rI . ')<' . $jumlahSoal . ',"",SUM(' . $rI . '))',
+                    DataType::TYPE_FORMULA
+                );
+                // Nilai akhir dihitung dari total Skor Guru.
+                $sh->setCellValueExplicit(
+                    "J{$ringkasan}",
+                    '=IF(I' . $ringkasan . '="","",I' . $ringkasan . '/(' . $jumlahSoal . '*4)*100)',
+                    DataType::TYPE_FORMULA
+                );
+                // Selisih: kosong bila Skor Guru/ASAG kosong atau ASAG belum lengkap.
+                $sh->setCellValueExplicit(
+                    "K{$ringkasan}",
+                    '=IF(OR(I' . $ringkasan . '="",G' . $ringkasan . '="",COUNT(' . $rG . ')<' . $jumlahSoal . '),"",I' . $ringkasan . '-G' . $ringkasan . ')',
+                    DataType::TYPE_FORMULA
+                );
+                // Status pemeriksaan siswa.
+                $sh->setCellValueExplicit(
+                    "L{$ringkasan}",
+                    '=IF(COUNT(' . $rI . ')=0,"Belum diperiksa",IF(COUNT(' . $rI . ')<' . $jumlahSoal . ',"Belum lengkap","Lengkap"))',
+                    DataType::TYPE_FORMULA
+                );
+            }
+
+            // Nomor urut siswa (kolom M tetap disembunyikan).
+            $sh->setCellValue("M{$ringkasan}", $urut);
+
+            // Baris jawaban, urut nomor soal.
+            $r = $awal;
             foreach ($questions as $question) {
                 $answer = $answers->get($submission->id . ':' . $question->id);
-                $petaBaris[$submission->id . ':' . $question->id] = $row;
 
                 if ($answer) {
-                    $sh->setCellValue("A{$row}", (int) $answer->id);
+                    $sh->setCellValue("A{$r}", (int) $answer->id);
                 }
-                self::teks($sh, "B{$row}", $submission->student?->name);
-                self::teks($sh, "C{$row}", $submission->student?->email);
-                $sh->setCellValue("D{$row}", (int) $question->position);
-                self::teks($sh, "E{$row}", $question->body);
-                self::teks($sh, "F{$row}", $answer?->answer_text);
+                $sh->setCellValue("D{$r}", (int) $question->position);
+                self::teks($sh, "E{$r}", $question->body);
+                self::teks($sh, "F{$r}", $answer?->answer_text);
 
                 // Skor ASAG kosong tetap kosong (bukan 0).
                 if ($answer && $answer->ai_score !== null) {
-                    $sh->setCellValue("G{$row}", (int) $answer->ai_score);
+                    $sh->setCellValue("G{$r}", (int) $answer->ai_score);
                 }
-                self::teks($sh, "H{$row}", $answer?->ai_reason);
+                self::teks($sh, "H{$r}", $answer?->ai_reason);
 
                 // I sengaja kosong: diisi guru. J/K/L otomatis.
                 $sh->setCellValueExplicit(
-                    "J{$row}",
-                    '=IF(I' . $row . '="","",I' . $row . '/4*100)',
+                    "J{$r}",
+                    '=IF(I' . $r . '="","",I' . $r . '/4*100)',
                     DataType::TYPE_FORMULA
                 );
                 $sh->setCellValueExplicit(
-                    "K{$row}",
-                    '=IF(OR(I' . $row . '="",G' . $row . '=""),"",I' . $row . '-G' . $row . ')',
+                    "K{$r}",
+                    '=IF(OR(I' . $r . '="",G' . $r . '=""),"",I' . $r . '-G' . $r . ')',
                     DataType::TYPE_FORMULA
                 );
                 $sh->setCellValueExplicit(
-                    "L{$row}",
-                    '=IF(I' . $row . '="","Belum diperiksa",IF(I' . $row . '=G' . $row
+                    "L{$r}",
+                    '=IF(I' . $r . '="","Belum diperiksa",IF(I' . $r . '=G' . $r
                         . ',"Sama dengan ASAG","Dikoreksi"))',
                     DataType::TYPE_FORMULA
                 );
 
-                // Nomor urut siswa hanya di baris pertama tiap siswa.
-                if ($pertamaUntukSiswa) {
-                    $sh->setCellValue("M{$row}", $urut);
-                    $pertamaUntukSiswa = false;
-                }
-
-                $row++;
+                $r++;
             }
         }
 
-        // Gaya area data.
-        $sh->getStyle("A4:M{$barisAkhir}")->applyFromArray([
-            'alignment' => ['vertical' => Alignment::VERTICAL_TOP, 'wrapText' => true],
-            'borders' => [
-                'allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['argb' => self::WARNA_GARIS]],
-            ],
-        ]);
-
-        foreach (['G', 'I', 'J', 'K', 'L', 'M'] as $kolom) {
-            $sh->getStyle("{$kolom}4:{$kolom}{$barisAkhir}")
-                ->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        // Gaya dasar area data.
+        if ($submissions->isNotEmpty()) {
+            $sh->getStyle("A{$barisAwal}:M{$barisAkhir}")->applyFromArray([
+                'alignment' => ['vertical' => Alignment::VERTICAL_TOP, 'wrapText' => true],
+                'borders' => [
+                    'allBorders' => ['borderStyle' => Border::BORDER_THIN, 'color' => ['argb' => self::WARNA_GARIS]],
+                ],
+            ]);
         }
 
-        // Kolom I: kuning + validasi bilangan bulat 0–4.
-        $sh->getStyle("I4:I{$barisAkhir}")->applyFromArray([
-            'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => self::WARNA_KUNING]],
-            'font' => ['bold' => true],
-        ]);
+        foreach ($submissions as $index => $submission) {
+            $ringkasan = $ringkasanBaris[$submission->id];
+            [$awal, $akhir] = $rentangJawaban[$submission->id];
 
-        $validasi = $sh->getDataValidation("I4:I{$barisAkhir}");
-        $validasi->setType(DataValidation::TYPE_WHOLE)
-            ->setOperator(DataValidation::OPERATOR_BETWEEN)
-            ->setFormula1('0')->setFormula2('4')
-            ->setAllowBlank(true)
-            ->setShowErrorMessage(true)
-            ->setErrorTitle('Input tidak valid')
-            ->setError('Isi bilangan bulat 0 sampai 4.');
+            // Baris ringkasan: latar biru muda + huruf tebal.
+            $sh->getStyle("A{$ringkasan}:M{$ringkasan}")->applyFromArray([
+                'font' => ['bold' => true],
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => self::WARNA_RINGKASAN]],
+            ]);
+            foreach (['D', 'G', 'I', 'J', 'K', 'L', 'M'] as $kolom) {
+                $sh->getStyle("{$kolom}{$ringkasan}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            }
+            $sh->getStyle("J{$ringkasan}")->getNumberFormat()->setFormatCode('0.00');
+            $sh->getStyle("K{$ringkasan}")->getNumberFormat()->setFormatCode('0.##');
 
-        $sh->getStyle("J4:J{$barisAkhir}")->getNumberFormat()->setFormatCode('0.00');
-        $sh->getStyle("K4:K{$barisAkhir}")->getNumberFormat()->setFormatCode('0.##');
+            if ($jumlahSoal === 0) {
+                continue;
+            }
 
-        // Warna status mengikuti isi kolom L.
-        $belum = self::aturanStatus('$L4="Belum diperiksa"', 'FFF2F2F2', 1);
-        $sama = self::aturanStatus('$L4="Sama dengan ASAG"', 'FFE2EFDA', 2);
-        $koreksi = self::aturanStatus('$L4="Dikoreksi"', 'FFFCE4D6', 3);
-        $sh->setConditionalStyles("L4:L{$barisAkhir}", [$belum, $sama, $koreksi]);
+            // Baris jawaban: perataan, kolom kuning, validasi, warna status, dan outline.
+            foreach (['D', 'G', 'I', 'J', 'K', 'L', 'M'] as $kolom) {
+                $sh->getStyle("{$kolom}{$awal}:{$kolom}{$akhir}")
+                    ->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+            }
+
+            $sh->getStyle("I{$awal}:I{$akhir}")->applyFromArray([
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['argb' => self::WARNA_KUNING]],
+                'font' => ['bold' => true],
+            ]);
+
+            $validasi = new DataValidation();
+            $validasi->setType(DataValidation::TYPE_WHOLE)
+                ->setOperator(DataValidation::OPERATOR_BETWEEN)
+                ->setFormula1('0')->setFormula2('4')
+                ->setAllowBlank(true)
+                ->setShowErrorMessage(true)
+                ->setErrorTitle('Input tidak valid')
+                ->setError('Isi bilangan bulat 0 sampai 4.');
+            $sh->setDataValidation("I{$awal}:I{$akhir}", $validasi);
+
+            $sh->getStyle("J{$awal}:J{$akhir}")->getNumberFormat()->setFormatCode('0.00');
+            $sh->getStyle("K{$awal}:K{$akhir}")->getNumberFormat()->setFormatCode('0.##');
+
+            // Warna status mengikuti isi kolom L, hanya pada baris jawaban.
+            $prioritas = $index * 3;
+            $belum = self::aturanStatus('$L' . $awal . '="Belum diperiksa"', 'FFF2F2F2', $prioritas + 1);
+            $sama = self::aturanStatus('$L' . $awal . '="Sama dengan ASAG"', 'FFE2EFDA', $prioritas + 2);
+            $koreksi = self::aturanStatus('$L' . $awal . '="Dikoreksi"', 'FFFCE4D6', $prioritas + 3);
+            $sh->setConditionalStyles("L{$awal}:L{$akhir}", [$belum, $sama, $koreksi]);
+
+            // Baris jawaban dikelompokkan: outline level 1 dan tersembunyi
+            // sampai tombol [+] pada baris ringkasan diklik.
+            for ($r = $awal; $r <= $akhir; $r++) {
+                $sh->getRowDimension($r)->setOutlineLevel(1)->setVisible(false);
+            }
+            $sh->getRowDimension($ringkasan)->setCollapsed(true);
+        }
 
         // Lebar kolom.
         foreach ([
@@ -246,7 +349,6 @@ class GradingExporter
         $sh->getColumnDimension('M')->setVisible(false);
 
         $sh->freezePane('E4');
-        $sh->setAutoFilter("A3:M{$barisAkhir}");
 
         return $petaBaris;
     }

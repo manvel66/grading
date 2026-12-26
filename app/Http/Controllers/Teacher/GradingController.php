@@ -51,6 +51,11 @@ class GradingController extends Controller
 
         $exam->answers()->whereIn('answers.id', $ids)->update(['status' => 'queued', 'error' => null]);
 
+        // Buang job lama/duplikat milik ujian ini sebelum mengantrekan batch baru.
+        // Job duplikat (sisa klik berulang) ikut memakan kuota rate limit AI
+        // sehingga jawaban yang sah tidak pernah sempat dinilai (nilai tak pernah 100%).
+        $this->bersihkanJobLama($exam);
+
         $batch = Bus::batch($ids->map(fn ($id) => new GradeAnswerJob($id))->all())
             ->name("grade-exam-{$exam->id}")
             ->allowFailures()
@@ -128,17 +133,23 @@ class GradingController extends Controller
         $toleransi = (int) config('services.ai.queue_grace_seconds', 60);
         $batas = now()->subSeconds($toleransi)->timestamp;
 
-        // Job yang sudah jatuh tempo tetapi belum diambil worker = worker tidak jalan.
-        $antreanMacet = DB::table('jobs')
-            ->whereNull('reserved_at')
-            ->where('available_at', '<=', $batas)
-            ->exists();
+        // Hanya periksa job milik ujian INI, dicocokkan lewat batch penilaiannya.
+        // Sebelumnya seluruh tabel `jobs` diperiksa, sehingga sisa job ujian lain
+        // (atau job duplikat lama) membuat SEMUA ujian terlihat "macet" padahal
+        // ujian ini sedang berjalan normal.
+        $jobUjian = $exam->grading_batch_id
+            ? DB::table('jobs')->where('payload', 'like', '%' . $exam->grading_batch_id . '%')
+            : null;
 
-        if ($antreanMacet) return true;
+        // Job milik ujian ini yang sudah jatuh tempo tetapi belum diambil worker
+        // berarti worker tidak jalan.
+        if ($jobUjian && (clone $jobUjian)->whereNull('reserved_at')->where('available_at', '<=', $batas)->exists()) {
+            return true;
+        }
 
-        // Tidak ada job tersisa di antrean padahal masih ada jawaban menunggu:
+        // Tidak ada job milik ujian ini padahal masih ada jawaban menunggu:
         // job hilang (mis. database dibersihkan) sehingga perlu dinilai ulang.
-        if (!DB::table('jobs')->exists()) {
+        if (!$jobUjian || !(clone $jobUjian)->exists()) {
             $terakhir = $exam->answers()
                 ->whereIn('status', ['queued', 'processing'])
                 ->max('updated_at');
@@ -147,5 +158,31 @@ class GradingController extends Controller
         }
 
         return false;
+    }
+
+    /**
+     * Hapus job antrean lama milik ujian ini yang belum diambil worker.
+     *
+     * Job ini biasanya duplikat dari klik "Mulai penilaian" berulang. Karena
+     * tiap job (termasuk duplikat) memakai jatah RateLimited('ai'), tumpukan
+     * duplikat membuat jawaban yang benar-benar perlu dinilai terus tertunda
+     * dan akhirnya gagal. Job yang sedang diproses (reserved_at terisi) tidak
+     * disentuh.
+     */
+    private function bersihkanJobLama(Exam $exam): void
+    {
+        $answerIds = $exam->answers()->pluck('id')->all();
+
+        if (empty($answerIds)) return;
+
+        DB::table('jobs')
+            ->whereNull('reserved_at')
+            ->get(['id', 'payload'])
+            ->each(function ($job) use ($answerIds) {
+                if (preg_match('/answerId\\\\?";i:(\d+)/', (string) $job->payload, $m)
+                    && in_array((int) $m[1], $answerIds, true)) {
+                    DB::table('jobs')->where('id', $job->id)->delete();
+                }
+            });
     }
 }

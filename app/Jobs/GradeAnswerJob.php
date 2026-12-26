@@ -17,10 +17,24 @@ class GradeAnswerJob implements ShouldQueue
     use Batchable, Queueable, InteractsWithQueue;
 
     /**
-     * Batas percobaan. WAJIB diisi: tanpa ini job memakai --tries dari worker
-     * (di `artisan dev` nilainya 1, jadi gangguan sesaat langsung menggagalkan).
+     * Batas percobaan (berapa kali job diambil dari antrean).
+     *
+     * PENTING: middleware RateLimited me-RELEASE job saat kuota AI penuh, dan
+     * queue database menghitung SETIAP pengambilan job sebagai satu percobaan
+     * (`attempts` bertambah saat job di-pop). Nilai kecil (dulu 5) membuat job
+     * mati dengan MaxAttemptsExceeded HANYA karena menunggu kuota rate limit,
+     * padahal API-nya tidak pernah gagal. Karena itu batasnya dibuat longgar;
+     * kegagalan API yang sesungguhnya dibatasi oleh $maxExceptions di bawah.
      */
-    public int $tries = 5;
+    public int $tries = 50;
+
+    /**
+     * Batas kegagalan NYATA (exception dari pemanggilan API), terpisah dari
+     * release akibat rate limit. Release TIDAK dihitung sebagai exception,
+     * sehingga jawaban yang API-nya benar-benar error tetap gagal cepat,
+     * sementara job yang hanya menunggu kuota tidak ikut mati.
+     */
+    public int $maxExceptions = 3;
 
     /** Total masa tunggu antar percobaan: 10 + 30 + 60 + 120 detik (~3,5 menit). */
     public function backoff(): array { return [10, 30, 60, 120]; }
